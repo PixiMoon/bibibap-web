@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sauce Engine</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11111a;color:#f2efff;font:15px system-ui;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline:none}
+#hud{pointer-events:none}#loading{position:fixed;inset:0;display:grid;place-content:center;background:#12111c;text-align:center}
+#loading[hidden]{display:none}strong{letter-spacing:4px}progress{accent-color:#a891ff;margin:24px auto 8px;width:260px}p{max-width:80vw;overflow-wrap:anywhere}
+button{position:fixed;right:12px;bottom:12px;color:white;background:#171626b0;border:1px solid #ffffff42;border-radius:6px;padding:7px;cursor:pointer}
+</style>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<canvas id="hud"></canvas>
+<div id="loading" role="status"><strong>SAUCE ENGINE</strong><progress></progress><p>Loading game…</p></div>
+<button id="expand" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button>
+<script>
+const game=document.querySelector('#game'),hud=document.querySelector('#hud'),ctx=hud.getContext('2d');
+const loading=document.querySelector('#loading'),progress=loading.querySelector('progress');
+let ready=false,look=false,failed=false;
+function resize(){
+ const scale=Math.min(devicePixelRatio,1920/innerWidth,1080/innerHeight);
+ game.width=hud.width=Math.max(1,Math.round(innerWidth*scale));
+ game.height=hud.height=Math.max(1,Math.round(innerHeight*scale));
+}
+resize();addEventListener('resize',resize);
+const sounds=new Map(),volumes=[1,1,1],clips=new Map();
+function updateGain(s){s.audio.volume=s.gain*volumes[s.bus]*volumes[2]}
+var Module={
+ canvas:game,
+ failed(reason){
+  failed=true;loading.hidden=false;progress.hidden=true;
+  loading.querySelector('p').textContent=String(reason);console.error(reason);
+ },
+ onAbort(reason){Module.failed(reason)},
+ setStatus(message){
+  const m=message.match(/(\d+)\s*\/\s*(\d+)/);
+  if(m){progress.max=Number(m[2]);progress.value=Number(m[1])}
+ },
+ present(pixels,w,h,mouseLook){
+  if(!ready){ready=true;game.focus();if(!failed)loading.hidden=true}
+  look=mouseLook;
+  if(hud.width!==w||hud.height!==h){hud.width=w;hud.height=h}
+  if(pixels)ctx.putImageData(new ImageData(pixels,w,h),0,0);
+  else ctx.clearRect(0,0,w,h);
+ },
+ stopAudio(){for(const s of sounds.values())s.audio.pause();sounds.clear()},
+ sound(kind,id,path,gain,loop,bus,read){
+  if(kind===2){volumes[bus]=gain;for(const s of sounds.values())updateGain(s);return}
+  if(kind===1){sounds.get(id)?.audio.pause();sounds.delete(id);return}
+  if(!clips.has(path)){
+   try{clips.set(path,URL.createObjectURL(new Blob([read()],{type:'audio/wav'})))}
+   catch(e){console.warn('Audio unavailable',path);return}
+  }
+  const audio=new Audio(clips.get(path));audio.loop=!!loop;
+  const s={audio,gain,bus};sounds.set(id,s);updateGain(s);
+  audio.onended=()=>sounds.delete(id);
+  audio.play().catch(()=>{if(!loop)sounds.delete(id)});
+ }
+};
+const keys={Enter:40,Escape:41,Backspace:42,Tab:43,Space:44,ArrowRight:79,ArrowLeft:80,ArrowDown:81,ArrowUp:82,
+ ControlLeft:224,ShiftLeft:225,AltLeft:226,ControlRight:228,ShiftRight:229,AltRight:230};
+for(let i=0;i<26;i++)keys['Key'+String.fromCharCode(65+i)]=4+i;
+for(let i=0;i<10;i++)keys['Digit'+i]=i?29+i:39;
+for(const type of ['keydown','keyup'])addEventListener(type,e=>{
+ if(!ready||type==='keydown'&&(e.metaKey||e.ctrlKey&&!e.code.startsWith('Control')))return;
+ if(e.code in keys){e.preventDefault();Module._webKey(keys[e.code],type==='keydown'?1:0)}
+});
+addEventListener('blur',()=>{if(ready)Module._webFocus(0);for(const s of sounds.values())s.audio.pause()});
+addEventListener('focus',()=>{if(ready)Module._webFocus(1)});
+game.oncontextmenu=e=>e.preventDefault();
+function pointer(e){
+ if(!ready)return;
+ const locked=document.pointerLockElement===game;
+ if(e.type==='pointerdown'){
+  game.focus();game.setPointerCapture(e.pointerId);
+  for(const s of sounds.values())if(s.audio.paused)s.audio.play().catch(()=>{});
+  if(look&&!locked&&e.pointerType==='mouse')game.requestPointerLock?.();
+ }
+ const x=locked?game.width/2:e.clientX*game.width/innerWidth,y=locked?game.height/2:e.clientY*game.height/innerHeight;
+ const move=locked||e.buttons;
+ Module._webMouse(x,y,move?e.movementX:0,move?e.movementY:0,(e.buttons&1)|((e.buttons&2)<<1)|((e.buttons&4)>>1),-Math.sign(e.deltaY||0));
+}
+for(const type of ['pointerdown','pointermove','pointerup','pointercancel','wheel'])game.addEventListener(type,pointer);
+document.querySelector('#expand').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+game.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;loading.hidden=false;loading.querySelector('p').textContent='Graphics context lost; restoring…';Module._webContextLost?.();});
+game.addEventListener('webglcontextrestored',()=>{if(!failed)Module._webContextRestored?.();});
+if(location.protocol==='file:')Module.failed('Start this game from an HTTP server using Build & Run Web.');
+else{const script=document.createElement('script');script.src='SauceWeb.js';script.onerror=()=>Module.failed('Cannot load SauceWeb.js');document.body.append(script)}
+</script>
+</html>
